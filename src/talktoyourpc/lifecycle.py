@@ -51,7 +51,8 @@ TRANSITIONS: dict[TaskStatus, set[TaskStatus]] = {
     TaskStatus.CLOSED: set(),
 }
 
-
+# After a restart nothing is executing any more. A task waiting for your answer or paused by
+# you is still waiting, so those keep their status.
 STOPPED_BY_RESTART = {TaskStatus.PLANNING, TaskStatus.RUNNING, TaskStatus.WAITING_RESOURCE}
 
 
@@ -68,6 +69,10 @@ class TaskLifecycle:
         task = self.store.get_task(task_id)
         if task is None:
             raise IllegalTransition(f"There is no task {task_id}.")
+        # A LangGraph node can run twice (after a restart it runs again from its start), so
+        # asking for the status a task already has is not an error.
+        if task.status == to:
+            return task
         if to not in TRANSITIONS[task.status]:
             raise IllegalTransition(f"{task.thread_id} cannot go from {task.status} to {to}.")
         self.store.set_task_status(task_id, to)

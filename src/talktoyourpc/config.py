@@ -7,6 +7,7 @@ from dotenv import load_dotenv
 
 load_dotenv(override=True)
 
+#
 if os.environ.get("OPENAI_BASE_URL") == "":
     del os.environ["OPENAI_BASE_URL"]
 
@@ -28,14 +29,16 @@ def _optional(name: str, default: str | None = None) -> str | None:
 
 @dataclass(frozen=True)
 class AgentModel:
-    """Which model an agent runs on and how hard it thinks (None means the model's default)."""
+    """Which model an agent runs on, and how hard it thinks (None means the model's default)."""
 
+    role: str
     name: str
     reasoning_effort: str | None
 
 
 def _agent_model(agent: str) -> AgentModel:
     return AgentModel(
+        role=agent.lower(),
         name=_required(f"{agent}_MODEL"),
         reasoning_effort=_optional(f"{agent}_REASONING_EFFORT"),
     )
@@ -54,6 +57,7 @@ class Settings:
     model_max_retries: int
     log_dir: Path
     state_db: Path
+    checkpoint_db: Path
     lease_seconds: float
     lease_wait_seconds: float
     max_step_attempts: int
@@ -77,27 +81,11 @@ def get_settings() -> Settings:
         model_max_retries=int(_optional("MODEL_MAX_RETRIES", "2")),
         log_dir=Path(_optional("LOG_DIR", "logs")),
         state_db=Path(_optional("STATE_DB", "data/state.sqlite")),
+        checkpoint_db=Path(_optional("CHECKPOINT_DB", "data/checkpoints.sqlite")),
         lease_seconds=float(_optional("LEASE_SECONDS", "30")),
         lease_wait_seconds=float(_optional("LEASE_WAIT_SECONDS", "10")),
         max_step_attempts=int(_optional("MAX_STEP_ATTEMPTS", "2")),
         max_replans=int(_optional("MAX_REPLANS", "1")),
         graph_recursion_limit=int(_optional("GRAPH_RECURSION_LIMIT", "200")),
         journal_result_chars=int(_optional("JOURNAL_RESULT_CHARS", "1000")),
-    )
-
-
-@dataclass(frozen=True)
-class AgentModel:
-    """Which model an agent runs on, and how hard it thinks (None means the model's default)."""
-
-    role: str
-    name: str
-    reasoning_effort: str | None
-
-
-def _agent_model(agent: str) -> AgentModel:
-    return AgentModel(
-        role=agent.lower(),
-        name=_required(f"{agent}_MODEL"),
-        reasoning_effort=_optional(f"{agent}_REASONING_EFFORT"),
     )

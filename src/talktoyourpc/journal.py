@@ -2,9 +2,12 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from talktoyourpc.config import get_settings
-from talktoyourpc.records import ActionStatus, Risk
+from talktoyourpc.records import ActionStatus, JournalEntry, Risk
 from talktoyourpc.runlog import RunLog
 from talktoyourpc.store import Store
+
+
+NEEDS_YOU = {Risk.COMMIT, Risk.DESTRUCTIVE}
 
 
 class ActionFailed(RuntimeError):
@@ -45,16 +48,40 @@ class Journal:
         return result
 
     def settle_step(self, task_id: int, step: int, passed: bool) -> int:
-        """The step was checked: its done actions become verified, or failed."""
+        """The step was checked, so its actions become verified or failed.
+
+        The check also settles an unknown action, because it looked at what is really there.
+        An unknown commit is the exception: only you can say whether the order went through.
+        """
         status = ActionStatus.VERIFIED if passed else ActionStatus.FAILED
-        done = [
+        to_settle = [
             entry
             for entry in self.store.step_actions(task_id, step)
             if entry.status == ActionStatus.DONE
+            or (entry.status == ActionStatus.UNKNOWN and entry.risk not in NEEDS_YOU)
         ]
-        for entry in done:
+        for entry in to_settle:
             self._settle(entry.id, task_id, entry.tool, status)
-        return len(done)
+        return len(to_settle)
+
+    def unknown_effects(self, task_id: int, step: int) -> list[JournalEntry]:
+        """Actions of this step that may or may not have changed something."""
+        return [
+            entry
+            for entry in self.store.step_actions(task_id, step)
+            if entry.status == ActionStatus.UNKNOWN and entry.risk != Risk.READ
+        ]
+
+    def mark_interrupted(self, task_id: int) -> int:
+        """After a restart, an action that never reported back is unknown, not intended."""
+        cut_off = [
+            entry
+            for entry in self.store.unsettled_actions(task_id)
+            if entry.status == ActionStatus.INTENDED
+        ]
+        for entry in cut_off:
+            self._settle(entry.id, task_id, entry.tool, ActionStatus.UNKNOWN, "app restarted")
+        return len(cut_off)
 
     def _settle(self, entry_id: int, task_id: int, tool: str, status: ActionStatus, result=None):
         self.store.update_action(entry_id, status, result)

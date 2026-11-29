@@ -6,7 +6,7 @@ from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel
 
 from talktoyourpc.config import get_settings
-from talktoyourpc.journal import Journal
+from talktoyourpc.journal import NEEDS_YOU, Journal
 from talktoyourpc.lifecycle import TaskLifecycle
 from talktoyourpc.records import Origin, Task, TaskStatus
 from talktoyourpc.runlog import RunLog
@@ -117,10 +117,6 @@ class TaskGraph:
         self.graph = self._build(checkpointer)
 
     async def run(self, task: Task) -> TaskState:
-        config = {
-            "configurable": {"thread_id": task.thread_id},
-            "recursion_limit": self.recursion_limit,
-        }
         start = TaskState(
             task_id=task.id,
             request=task.request,
@@ -134,7 +130,28 @@ class TaskGraph:
             outcome=None,
             history=[],
         )
-        return await self.graph.ainvoke(start, config)
+        return await self.graph.ainvoke(start, self._config(task))
+
+    async def resume(self, task: Task) -> TaskState:
+        """Carry on with a task the app was running when it stopped."""
+        config = self._config(task)
+        saved = await self.graph.aget_state(config)
+        if not saved.values:
+            return await self.run(task)
+        if not saved.next:
+            return saved.values
+
+        self.journal.mark_interrupted(task.id)
+        next_node = saved.next[0]
+        status = TaskStatus.PLANNING if next_node == "plan" else TaskStatus.RUNNING
+        self.lifecycle.move(task.id, status, reason="resumed after restart")
+        if next_node == "work":
+            # The worker was cut off mid-step. Instead of running it again blind, hand the
+            # step to verify, which looks at what is there before anything is redone.
+            cut_off = StepResult(summary="The app restarted during this step.", ok=False)
+            await self.graph.aupdate_state(config, {"result": cut_off}, as_node="work")
+        self._log("task_resumed", task.id, next=next_node)
+        return await self.graph.ainvoke(None, config)
 
     # Nodes
 
@@ -172,18 +189,30 @@ class TaskGraph:
         return {"result": result}
 
     async def verify(self, state: TaskState) -> dict:
+        task_id = state["task_id"]
         step = state["plan"][state["step_index"]]
         result = state["result"]
-        # A worker that reports failure needs no judge.
-        verdict = await self.evaluator.check(step, result) if result.ok else Verdict.FAILED
-        self._log("step_checked", state["task_id"], step=step.number, verdict=verdict)
+        unknown = self.journal.unknown_effects(task_id, step.number)
+        history = []
 
-        # Unsure leaves the actions as done: you decide whether they count.
+        if any(entry.risk in NEEDS_YOU for entry in unknown):
+            # An order or a send may have gone through. Retrying could do it twice.
+            verdict = Verdict.UNSURE
+            tools = ", ".join(entry.tool for entry in unknown if entry.risk in NEEDS_YOU)
+            history.append(f"step {step.number}: not sure whether {tools} went through")
+        elif result.ok or unknown:
+            verdict = await self.evaluator.check(step, result)
+        else:
+            # The worker failed and nothing it touched is in doubt: no judge needed.
+            verdict = Verdict.FAILED
+        self._log("step_checked", task_id, step=step.number, verdict=verdict)
+
+        # Unsure leaves the actions unsettled: you decide whether they count.
         if verdict != Verdict.UNSURE:
-            self.journal.settle_step(state["task_id"], step.number, verdict == Verdict.PASSED)
+            self.journal.settle_step(task_id, step.number, verdict == Verdict.PASSED)
         if verdict == Verdict.PASSED:
-            self._keep_artifacts(state["task_id"], step, result)
-        return {"verdict": verdict}
+            self._keep_artifacts(task_id, step, result)
+        return {"verdict": verdict, "history": history}
 
     async def decide(self, state: TaskState) -> dict:
         step = state["plan"][state["step_index"]]
@@ -239,6 +268,12 @@ class TaskGraph:
         builder.add_conditional_edges("decide", self.after_decide, ["dispatch", "plan", "finish"])
         builder.add_edge("finish", END)
         return builder.compile(checkpointer=checkpointer)
+
+    def _config(self, task: Task) -> dict:
+        return {
+            "configurable": {"thread_id": task.thread_id},
+            "recursion_limit": self.recursion_limit,
+        }
 
     def _keep_artifacts(self, task_id: int, step: PlanStep, result: StepResult):
         for draft in result.artifacts:
