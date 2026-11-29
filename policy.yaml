@@ -1,0 +1,47 @@
+needs_approval: [commit, destructive]
+
+# A tool not listed below is treated as this.
+default_risk: change
+
+# Tools that are never run, whatever a task asks for.
+blocked:
+  - browser_evaluate
+  - browser_run_code
+
+# A click or keypress whose arguments mention one of these becomes a commit, whatever the
+# tool's own risk is. "Click the Place order button" is not a normal click.
+commit_words:
+  - place order
+  - place your order
+  - buy now
+  - pay now
+  - checkout
+  - confirm purchase
+  - send
+  - submit
+  - post
+  - publish
+  - delete
+  - remove from
+
+tools:
+  # Browser (Playwright MCP, Step 14)
+  browser_snapshot: read
+  browser_take_screenshot: read
+  browser_wait_for: read
+  browser_console_messages: read
+  browser_network_requests: read
+  browser_navigate: reversible
+  browser_navigate_back: reversible
+  browser_tabs: reversible
+  browser_hover: reversible
+  browser_resize: reversible
+  browser_click: change
+  browser_type: change
+  browser_fill_form: change
+  browser_select_option: change
+  browser_press_key: change
+  browser_drag: change
+  browser_handle_dialog: change
+  browser_close: reversible
+  browser_file_upload: commit

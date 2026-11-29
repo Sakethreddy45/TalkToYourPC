@@ -1,7 +1,3 @@
-"""Starts, follows up and cancels tasks. Each task runs its graph in the background on its own
-thread, so the coordinator is free to listen again straight away.
-"""
-
 import asyncio
 import contextlib
 
@@ -10,8 +6,6 @@ from talktoyourpc.records import Task, TaskStatus
 from talktoyourpc.runlog import RunLog
 from talktoyourpc.task_graph import TaskGraph
 
-# A task in one of these is working through its plan: a follow-up waits in its inbox and is read
-# at the next step boundary. A task in any other live status starts a new run with it instead.
 WORKING = {TaskStatus.PLANNING, TaskStatus.RUNNING, TaskStatus.WAITING_RESOURCE}
 
 
@@ -36,7 +30,6 @@ class TaskRunner:
 
     def start(self, request: str) -> Task:
         task = self.store.create_task(self.session, request)
-        self.store.set_board_line(task.id, request)
         self._launch(task, request)
         return task
 

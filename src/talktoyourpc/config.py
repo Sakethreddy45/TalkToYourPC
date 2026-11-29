@@ -7,7 +7,8 @@ from dotenv import load_dotenv
 
 load_dotenv(override=True)
 
-
+# The OpenAI client treats an empty OPENAI_BASE_URL as a real address and every call fails,
+# so an empty value means "not set".
 if os.environ.get("OPENAI_BASE_URL") == "":
     del os.environ["OPENAI_BASE_URL"]
 
@@ -65,6 +66,8 @@ class Settings:
     graph_recursion_limit: int
     journal_result_chars: int
     coordinator_recursion_limit: int
+    policy_file: Path
+    approval_timeout: float
 
 
 @lru_cache
@@ -90,4 +93,6 @@ def get_settings() -> Settings:
         graph_recursion_limit=int(_optional("GRAPH_RECURSION_LIMIT", "200")),
         journal_result_chars=int(_optional("JOURNAL_RESULT_CHARS", "1000")),
         coordinator_recursion_limit=int(_optional("COORDINATOR_RECURSION_LIMIT", "12")),
+        policy_file=Path(_optional("POLICY_FILE", "policy.yaml")),
+        approval_timeout=float(_optional("APPROVAL_TIMEOUT_SECONDS", "300")),
     )

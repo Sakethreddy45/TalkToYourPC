@@ -6,6 +6,7 @@ from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, Field
 
 from talktoyourpc.config import get_settings
+from talktoyourpc.gate import ActionDeclined
 from talktoyourpc.journal import NEEDS_YOU, Journal
 from talktoyourpc.lifecycle import TaskLifecycle
 from talktoyourpc.records import Origin, Task, TaskStatus
@@ -37,6 +38,7 @@ class ArtifactDraft(BaseModel):
 class StepResult(BaseModel):
     summary: str
     ok: bool = True
+    declined: bool = False
     artifacts: list[ArtifactDraft] = []
 
 
@@ -83,6 +85,7 @@ class TaskState(TypedDict):
     attempts: int
     replans: int
     failure: str | None
+    new_instructions: bool
     outcome: Outcome | None
     history: Annotated[list[str], operator.add]
 
@@ -105,6 +108,7 @@ class TaskGraph:
         self.workers = workers
         self.evaluator = evaluator
         self.lifecycle = lifecycle
+        self.store = lifecycle.store
         self.journal = journal
         self.run_log = run_log
         if max_step_attempts is None:
@@ -134,6 +138,7 @@ class TaskGraph:
             attempts=0,
             replans=0,
             failure=None,
+            new_instructions=False,
             outcome=None,
             history=[],
         )
@@ -163,27 +168,39 @@ class TaskGraph:
     # Nodes
 
     async def plan(self, state: TaskState) -> dict:
+        task_id = state["task_id"]
         failure = state["failure"]
-        if failure:
-            self.lifecycle.move(state["task_id"], TaskStatus.PLANNING, reason=failure)
-        steps = await self.planner.make_plan(
-            state["task_id"], state["request"], failure, state["history"]
-        )
+        self.lifecycle.move(task_id, TaskStatus.PLANNING, reason=failure or "planning")
+        self.store.set_board_line(task_id, "replanning after a failure" if failure else "planning")
+
+        steps = await self.planner.make_plan(task_id, state["request"], failure, state["history"])
         if not steps:
             return {"outcome": Outcome.FAILED, "history": ["the planner found no steps"]}
-        self.lifecycle.move(state["task_id"], TaskStatus.RUNNING, reason=f"{len(steps)} steps")
+        self.lifecycle.move(task_id, TaskStatus.RUNNING, reason=f"{len(steps)} steps")
         return {
             "plan": steps,
             "step_index": 0,
             "attempts": 0,
             "failure": None,
+            "new_instructions": False,
             "replans": state["replans"] + (1 if failure else 0),
             "history": [f"planned {len(steps)} steps"],
         }
 
     async def dispatch(self, state: TaskState) -> dict:
+        task_id = state["task_id"]
+        added = self.store.take_instructions(task_id)
+        if added:
+            # You said more while the task ran ("now filter under $50"). Plan again with it,
+            # starting from where the task is, instead of finishing a plan that is now stale.
+            request = state["request"] + "".join(f"\nThen: {line}" for line in added)
+            notes = [f"you added: {line}" for line in added]
+            return {"request": request, "new_instructions": True, "history": notes}
+
         step = state["plan"][state["step_index"]]
-        self._log("step_started", state["task_id"], step=step.number, agent=step.agent)
+        board_line = f"step {step.number} of {len(state['plan'])}: {step.instruction}"
+        self.store.set_board_line(task_id, board_line)
+        self._log("step_started", task_id, step=step.number, agent=step.agent)
         return {"result": None, "verdict": None}
 
     async def work(self, state: TaskState) -> dict:
@@ -193,6 +210,8 @@ class TaskGraph:
             return {"result": StepResult(summary=f"No {step.agent} agent is set up.", ok=False)}
         try:
             result = await worker.run(state["task_id"], step)
+        except ActionDeclined as error:
+            result = StepResult(summary=str(error), ok=False, declined=True)
         except Exception as error:
             result = StepResult(summary=f"{type(error).__name__}: {error}", ok=False)
         return {"result": result}
@@ -227,6 +246,10 @@ class TaskGraph:
         step = state["plan"][state["step_index"]]
         note = f"step {step.number} {state['verdict']}: {state['result'].summary}"
 
+        if state["result"].declined:
+            # You said no. Trying again or finding another way round would ignore you.
+            return {"outcome": Outcome.NEEDS_USER, "history": [note]}
+
         if state["verdict"] == Verdict.PASSED:
             if state["step_index"] + 1 == len(state["plan"]):
                 return {"outcome": Outcome.DONE, "history": [note]}
@@ -245,6 +268,8 @@ class TaskGraph:
 
     async def finish(self, state: TaskState) -> dict:
         outcome = state["outcome"]
+        last = state["history"][-1] if state["history"] else ""
+        self.store.set_board_line(state["task_id"], f"{outcome}: {last}")
         self.lifecycle.move(state["task_id"], FINAL_STATUS[outcome], reason=outcome)
         return {}
 
@@ -252,6 +277,9 @@ class TaskGraph:
 
     def after_plan(self, state: TaskState) -> str:
         return "finish" if state["outcome"] else "dispatch"
+
+    def after_dispatch(self, state: TaskState) -> str:
+        return "plan" if state["new_instructions"] else "work"
 
     def after_decide(self, state: TaskState) -> str:
         if state["outcome"]:
@@ -271,7 +299,7 @@ class TaskGraph:
 
         builder.add_edge(START, "plan")
         builder.add_conditional_edges("plan", self.after_plan, ["dispatch", "finish"])
-        builder.add_edge("dispatch", "work")
+        builder.add_conditional_edges("dispatch", self.after_dispatch, ["plan", "work"])
         builder.add_edge("work", "verify")
         builder.add_edge("verify", "decide")
         builder.add_conditional_edges("decide", self.after_decide, ["dispatch", "plan", "finish"])
@@ -286,7 +314,7 @@ class TaskGraph:
 
     def _keep_artifacts(self, task_id: int, step: PlanStep, result: StepResult):
         for draft in result.artifacts:
-            artifact = self.journal.store.save_artifact(
+            artifact = self.store.save_artifact(
                 task_id,
                 draft.name,
                 draft.kind,
