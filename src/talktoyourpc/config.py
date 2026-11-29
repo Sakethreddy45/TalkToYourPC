@@ -53,6 +53,7 @@ class Settings:
     model_timeout: float
     model_max_retries: int
     log_dir: Path
+    state_db: Path
 
 
 @lru_cache
@@ -69,6 +70,7 @@ def get_settings() -> Settings:
         model_timeout=float(_optional("MODEL_TIMEOUT_SECONDS", "60")),
         model_max_retries=int(_optional("MODEL_MAX_RETRIES", "2")),
         log_dir=Path(_optional("LOG_DIR", "logs")),
+        state_db=Path(_optional("STATE_DB", "data/state.sqlite")),
     )
 
 @dataclass(frozen=True)
