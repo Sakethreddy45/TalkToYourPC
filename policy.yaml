@@ -9,7 +9,9 @@ blocked:
   - browser_run_code
 
 # A click or keypress whose arguments mention one of these becomes a commit, whatever the
-# tool's own risk is. "Click the Place order button" is not a normal click.
+# tool's own risk is. "Click the Place order button" is not a normal click. Typing is left out
+# on purpose: dictating "please send it tomorrow" into Notepad is not sending anything.
+commit_word_tools: [browser_click, browser_press_key, click, hotkey]
 commit_words:
   - place order
   - place your order
@@ -45,3 +47,36 @@ tools:
   browser_handle_dialog: change
   browser_close: reversible
   browser_file_upload: commit
+
+  # Desktop (our Windows MCP, Step 15)
+  list_windows: read
+  ui_tree: read
+  read_text: read
+  focus_window: reversible
+  launch_app: reversible
+  click: change
+  type_text: change
+  hotkey: change
+  close_window: change
+
+  # Files (Filesystem MCP)
+  read_text_file: read
+  list_directory: read
+  directory_tree: read
+  search_files: read
+  get_file_info: read
+  list_allowed_directories: read
+  create_directory: reversible
+  write_file: change
+  edit_file: change
+  move_file: change
+
+  # Office (our Office MCP, Step 17)
+  word_read: read
+  excel_read: read
+  word_create: reversible
+  excel_create: reversible
+  word_append: change
+  word_replace: change
+  excel_write: change
+  excel_append_row: change

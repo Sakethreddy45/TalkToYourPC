@@ -1,8 +1,10 @@
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from langchain_core.tools import BaseTool, StructuredTool, ToolException
+
 from talktoyourpc.approvals import Approvals
-from talktoyourpc.journal import Journal
+from talktoyourpc.journal import ActionFailed, Journal
 from talktoyourpc.policy import Policy
 from talktoyourpc.records import TaskStatus
 
@@ -54,6 +56,33 @@ class Gate:
             raise ActionBlocked(f"There is no window or tab {label}.")
         if target.owner_task != task_id:
             raise ActionBlocked(f"{target.label} belongs to another task.")
+
+
+def gated_tools(gate: Gate, tools: list[BaseTool], task_id: int, step: int) -> list[BaseTool]:
+    """The same tools, each call checked by the gate and written to the journal.
+
+    A refused or failed call comes back to the agent as text, so it can try another way within
+    the step. Your no is different: it stops the step, and the task with it.
+    """
+    return [_gated(gate, tool, task_id, step) for tool in tools]
+
+
+def _gated(gate: Gate, tool: BaseTool, task_id: int, step: int) -> BaseTool:
+    async def call(**args):
+        async def action():
+            try:
+                return await tool.ainvoke(args)
+            except ToolException as error:
+                raise ActionFailed(str(error)) from error
+
+        try:
+            return await gate.act(task_id, step, tool.name, args, action)
+        except (ActionBlocked, ActionFailed) as error:
+            return f"Not done: {error}"
+
+    return StructuredTool.from_function(
+        coroutine=call, name=tool.name, description=tool.description, args_schema=tool.args_schema
+    )
 
 
 def describe(tool: str, args: dict[str, Any]) -> str:

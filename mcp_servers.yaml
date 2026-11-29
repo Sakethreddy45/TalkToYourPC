@@ -1,0 +1,74 @@
+servers:
+  system:
+    command: "{python}"
+    args: ["-m", "talktoyourpc.servers.system"]
+
+  windows:
+    command: "{python}"
+    args: ["-m", "talktoyourpc.servers.windows"]
+    env:
+      WINDOWS_MCP_MAX_ELEMENTS: "${WINDOWS_MCP_MAX_ELEMENTS:-300}"
+
+  office:
+    command: "{python}"
+    args: ["-m", "talktoyourpc.servers.office"]
+    on_demand: true
+
+  playwright:
+    command: npx
+    args:
+      - "-y"
+      - "@playwright/mcp@latest"
+      - "--browser"
+      - "${PLAYWRIGHT_BROWSER:-chrome}"
+      - "--user-data-dir"
+      - "${PLAYWRIGHT_PROFILE_DIR:-data/browser-profile}"
+    include:
+      - browser_snapshot
+      - browser_navigate
+      - browser_navigate_back
+      - browser_click
+      - browser_type
+      - browser_fill_form
+      - browser_select_option
+      - browser_press_key
+      - browser_hover
+      - browser_tabs
+      - browser_wait_for
+      - browser_take_screenshot
+      - browser_handle_dialog
+      - browser_file_upload
+      - browser_close
+
+  files:
+    command: npx
+    args: ["-y", "@modelcontextprotocol/server-filesystem", "{allowed_folders}"]
+    include:
+      - read_text_file
+      - list_directory
+      - directory_tree
+      - search_files
+      - get_file_info
+      - list_allowed_directories
+      - write_file
+      - edit_file
+      - create_directory
+      - move_file
+
+  files_read:
+    command: npx
+    args: ["-y", "@modelcontextprotocol/server-filesystem", "{allowed_folders}"]
+    include:
+      - read_text_file
+      - list_directory
+      - directory_tree
+      - search_files
+      - get_file_info
+      - list_allowed_directories
+
+agents:
+  coordinator: [system]
+  browser: [playwright, files_read]
+  desktop: [windows, files, office]
+  # Web search comes from the research model itself (OpenAI web search, Step 20): no extra key.
+  research: [files_read]

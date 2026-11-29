@@ -3,7 +3,7 @@ from typing import Annotated, TypedDict
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
-from langchain_core.tools import tool
+from langchain_core.tools import BaseTool, tool
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
@@ -23,6 +23,8 @@ language, and decide what happens on their Windows PC.
 
 For each message do one of these:
 - Answer directly when nothing needs doing on the PC.
+- Use a system tool yourself for quick one-off things: volume, media keys, opening an app or
+  a website, locking the screen. These need no task.
 - start_task for new work on the PC. Write the request in the user's words, filling in what
   the conversation already made clear.
 - follow_up_task when the message continues a task on the board, such as "now filter under
@@ -60,6 +62,7 @@ class Coordinator:
         self,
         runner: TaskRunner,
         approvals: Approvals | None = None,
+        system_tools: list[BaseTool] | None = None,
         run_log: RunLog | None = None,
         checkpointer=None,
         model: BaseChatModel | None = None,
@@ -69,7 +72,7 @@ class Coordinator:
         self.approvals = approvals
         self.store = runner.store
         self.run_log = run_log
-        self.tools = self._make_tools()
+        self.tools = self._make_tools() + (system_tools or [])
         self.model = (model or coordinator_model()).bind_tools(self.tools)
         if recursion_limit is None:
             recursion_limit = get_settings().coordinator_recursion_limit

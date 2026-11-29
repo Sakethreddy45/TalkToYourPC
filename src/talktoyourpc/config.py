@@ -28,6 +28,14 @@ def _optional(name: str, default: str | None = None) -> str | None:
     return os.getenv(name, "").strip() or default
 
 
+# Folders the file tools may touch, separated by ";" on Windows (":" elsewhere).
+DEFAULT_FOLDERS = os.pathsep.join(["~/Documents", "~/Desktop", "~/Downloads"])
+
+
+def _folders(value: str) -> list[Path]:
+    return [Path(part).expanduser() for part in value.split(os.pathsep) if part.strip()]
+
+
 @dataclass(frozen=True)
 class AgentModel:
     """Which model an agent runs on, and how hard it thinks (None means the model's default)."""
@@ -68,6 +76,8 @@ class Settings:
     coordinator_recursion_limit: int
     policy_file: Path
     approval_timeout: float
+    mcp_servers_file: Path
+    allowed_folders: list[Path]
 
 
 @lru_cache
@@ -95,4 +105,6 @@ def get_settings() -> Settings:
         coordinator_recursion_limit=int(_optional("COORDINATOR_RECURSION_LIMIT", "12")),
         policy_file=Path(_optional("POLICY_FILE", "policy.yaml")),
         approval_timeout=float(_optional("APPROVAL_TIMEOUT_SECONDS", "300")),
+        mcp_servers_file=Path(_optional("MCP_SERVERS_FILE", "mcp_servers.yaml")),
+        allowed_folders=_folders(_optional("ALLOWED_FOLDERS", DEFAULT_FOLDERS)),
     )

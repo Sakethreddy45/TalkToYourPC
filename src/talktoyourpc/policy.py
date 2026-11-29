@@ -16,6 +16,7 @@ class Policy(BaseModel):
     needs_approval: set[Risk]
     default_risk: Risk
     blocked: set[str] = set()
+    commit_word_tools: set[str] = set()
     commit_words: list[str] = []
     tools: dict[str, Risk] = {}
 
@@ -26,10 +27,11 @@ class Policy(BaseModel):
 
     def risk_of(self, tool: str, args: dict[str, Any]) -> Risk:
         risk = self.tools.get(tool, self.default_risk)
+        if tool not in self.commit_word_tools:
+            return risk
         mentioned = json.dumps(args).lower()
-        if RISK_ORDER.index(risk) < RISK_ORDER.index(Risk.COMMIT) and any(
-            word in mentioned for word in self.commit_words
-        ):
+        below_commit = RISK_ORDER.index(risk) < RISK_ORDER.index(Risk.COMMIT)
+        if below_commit and any(word in mentioned for word in self.commit_words):
             return Risk.COMMIT
         return risk
 

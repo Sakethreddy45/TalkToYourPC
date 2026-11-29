@@ -1,3 +1,14 @@
+"""The action journal: every tool call is written down before it runs and after it returns.
+
+    intended -> done -> verified    the step passed its check
+                     -> failed      the step failed its check
+             -> failed              the tool answered that it did not do it
+             -> unknown             the call broke, so nobody knows whether it happened
+
+After a crash, an action still marked intended or unknown is the one to look at before doing
+anything again (Step 8). Clicking "Place order" twice is worse than stopping to ask.
+"""
+
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -6,7 +17,29 @@ from talktoyourpc.records import ActionStatus, JournalEntry, Risk
 from talktoyourpc.runlog import RunLog
 from talktoyourpc.store import Store
 
+# Actions that must never be repeated without you: placing an order, sending, deleting.
 NEEDS_YOU = {Risk.COMMIT, Risk.DESTRUCTIVE}
+
+
+def as_text(result: Any) -> str:
+    """A tool's answer as plain text.
+
+    MCP tools answer with a list of content blocks, such as
+    [{"type": "text", "text": "Volume 52%"}]. This keeps the text and names anything else.
+    """
+    if isinstance(result, str):
+        return result
+    if isinstance(result, list):
+        parts = []
+        for block in result:
+            if isinstance(block, dict) and block.get("type") == "text":
+                parts.append(block.get("text", ""))
+            elif isinstance(block, dict):
+                parts.append(f"[{block.get('type', 'content')}]")
+            else:
+                parts.append(str(block))
+        return "\n".join(parts)
+    return repr(result)
 
 
 class ActionFailed(RuntimeError):
@@ -88,7 +121,7 @@ class Journal:
             self.run_log.write("action", f"T{task_id}", entry=entry_id, tool=tool, status=status)
 
     def _short(self, result: Any) -> str:
-        text = result if isinstance(result, str) else repr(result)
+        text = as_text(result)
         if len(text) <= self.result_chars:
             return text
         return text[: self.result_chars] + f"... ({len(text)} characters)"
