@@ -54,6 +54,8 @@ class Settings:
     model_max_retries: int
     log_dir: Path
     state_db: Path
+    lease_seconds: float
+    lease_wait_seconds: float
 
 
 @lru_cache
@@ -71,7 +73,10 @@ def get_settings() -> Settings:
         model_max_retries=int(_optional("MODEL_MAX_RETRIES", "2")),
         log_dir=Path(_optional("LOG_DIR", "logs")),
         state_db=Path(_optional("STATE_DB", "data/state.sqlite")),
+        lease_seconds=float(_optional("LEASE_SECONDS", "30")),
+        lease_wait_seconds=float(_optional("LEASE_WAIT_SECONDS", "10")),
     )
+
 
 @dataclass(frozen=True)
 class AgentModel:
