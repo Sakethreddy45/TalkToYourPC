@@ -6,7 +6,6 @@ from talktoyourpc.records import ActionStatus, JournalEntry, Risk
 from talktoyourpc.runlog import RunLog
 from talktoyourpc.store import Store
 
-
 NEEDS_YOU = {Risk.COMMIT, Risk.DESTRUCTIVE}
 
 

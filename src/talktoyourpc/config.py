@@ -7,7 +7,7 @@ from dotenv import load_dotenv
 
 load_dotenv(override=True)
 
-#
+
 if os.environ.get("OPENAI_BASE_URL") == "":
     del os.environ["OPENAI_BASE_URL"]
 
@@ -64,6 +64,7 @@ class Settings:
     max_replans: int
     graph_recursion_limit: int
     journal_result_chars: int
+    coordinator_recursion_limit: int
 
 
 @lru_cache
@@ -88,4 +89,5 @@ def get_settings() -> Settings:
         max_replans=int(_optional("MAX_REPLANS", "1")),
         graph_recursion_limit=int(_optional("GRAPH_RECURSION_LIMIT", "200")),
         journal_result_chars=int(_optional("JOURNAL_RESULT_CHARS", "1000")),
+        coordinator_recursion_limit=int(_optional("COORDINATOR_RECURSION_LIMIT", "12")),
     )

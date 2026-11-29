@@ -3,7 +3,7 @@ from enum import StrEnum
 from typing import Annotated, Any, Protocol, TypedDict
 
 from langgraph.graph import END, START, StateGraph
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from talktoyourpc.config import get_settings
 from talktoyourpc.journal import NEEDS_YOU, Journal
@@ -18,10 +18,10 @@ class AgentType(StrEnum):
 
 
 class PlanStep(BaseModel):
-    number: int
-    agent: AgentType
-    instruction: str
-    done_when: str
+    number: int = Field(description="Position in the plan, starting at 1.")
+    agent: AgentType = Field(description="Which agent does this step.")
+    instruction: str = Field(description="The outcome to reach, in one sentence.")
+    done_when: str = Field(description="What is visible once the step is done.")
 
 
 class ArtifactDraft(BaseModel):
@@ -60,7 +60,9 @@ FINAL_STATUS = {
 
 
 class Planner(Protocol):
-    async def make_plan(self, request: str, failure: str | None) -> list[PlanStep]: ...
+    async def make_plan(
+        self, task_id: int, request: str, failure: str | None, progress: list[str]
+    ) -> list[PlanStep]: ...
 
 
 class Worker(Protocol):
@@ -116,10 +118,15 @@ class TaskGraph:
         self.recursion_limit = recursion_limit
         self.graph = self._build(checkpointer)
 
-    async def run(self, task: Task) -> TaskState:
+    async def run(self, task: Task, request: str | None = None) -> TaskState:
+        """Run the task, or run it again on its own thread with a follow-up request.
+
+        A second run on the same thread keeps the history of the first, because history is
+        appended to, so the planner knows what was already done.
+        """
         start = TaskState(
             task_id=task.id,
-            request=task.request,
+            request=request or task.request,
             plan=[],
             step_index=0,
             result=None,
@@ -159,7 +166,9 @@ class TaskGraph:
         failure = state["failure"]
         if failure:
             self.lifecycle.move(state["task_id"], TaskStatus.PLANNING, reason=failure)
-        steps = await self.planner.make_plan(state["request"], failure)
+        steps = await self.planner.make_plan(
+            state["task_id"], state["request"], failure, state["history"]
+        )
         if not steps:
             return {"outcome": Outcome.FAILED, "history": ["the planner found no steps"]}
         self.lifecycle.move(state["task_id"], TaskStatus.RUNNING, reason=f"{len(steps)} steps")
