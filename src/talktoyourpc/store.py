@@ -216,6 +216,12 @@ class Store:
         )
         return [self._journal_entry(row) for row in rows]
 
+    def step_actions(self, task_id: int, step: int) -> list[JournalEntry]:
+        rows = self._all(
+            "SELECT * FROM journal WHERE task_id = ? AND step = ? ORDER BY id", (task_id, step)
+        )
+        return [self._journal_entry(row) for row in rows]
+
     @staticmethod
     def _journal_entry(row: sqlite3.Row) -> JournalEntry:
         return JournalEntry(**{**dict(row), "args": json.loads(row["args"])})

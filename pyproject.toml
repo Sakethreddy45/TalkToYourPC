@@ -8,6 +8,7 @@ dependencies = [
     "python-dotenv>=1.2",
     "pydantic>=2.13",
     "langchain-openai>=1.2",
+    "langgraph>=1.2.24",
 ]
 [project.scripts]
 talktoyourpc = "talktoyourpc.__main__:main"

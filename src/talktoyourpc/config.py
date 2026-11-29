@@ -56,6 +56,10 @@ class Settings:
     state_db: Path
     lease_seconds: float
     lease_wait_seconds: float
+    max_step_attempts: int
+    max_replans: int
+    graph_recursion_limit: int
+    journal_result_chars: int
 
 
 @lru_cache
@@ -75,6 +79,10 @@ def get_settings() -> Settings:
         state_db=Path(_optional("STATE_DB", "data/state.sqlite")),
         lease_seconds=float(_optional("LEASE_SECONDS", "30")),
         lease_wait_seconds=float(_optional("LEASE_WAIT_SECONDS", "10")),
+        max_step_attempts=int(_optional("MAX_STEP_ATTEMPTS", "2")),
+        max_replans=int(_optional("MAX_REPLANS", "1")),
+        graph_recursion_limit=int(_optional("GRAPH_RECURSION_LIMIT", "200")),
+        journal_result_chars=int(_optional("JOURNAL_RESULT_CHARS", "1000")),
     )
 
 

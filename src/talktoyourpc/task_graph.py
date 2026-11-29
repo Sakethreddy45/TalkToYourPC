@@ -1,0 +1,258 @@
+import operator
+from enum import StrEnum
+from typing import Annotated, Any, Protocol, TypedDict
+
+from langgraph.graph import END, START, StateGraph
+from pydantic import BaseModel
+
+from talktoyourpc.config import get_settings
+from talktoyourpc.journal import Journal
+from talktoyourpc.lifecycle import TaskLifecycle
+from talktoyourpc.records import Origin, Task, TaskStatus
+from talktoyourpc.runlog import RunLog
+
+
+class AgentType(StrEnum):
+    BROWSER = "browser"
+    DESKTOP = "desktop"
+
+
+class PlanStep(BaseModel):
+    number: int
+    agent: AgentType
+    instruction: str
+    done_when: str
+
+
+class ArtifactDraft(BaseModel):
+    """Something a step found or made, kept only if the step passes its check."""
+
+    name: str
+    kind: str
+    origin: Origin
+    value: Any = None
+    path: str | None = None
+
+
+class StepResult(BaseModel):
+    summary: str
+    ok: bool = True
+    artifacts: list[ArtifactDraft] = []
+
+
+class Verdict(StrEnum):
+    PASSED = "passed"
+    FAILED = "failed"
+    UNSURE = "unsure"
+
+
+class Outcome(StrEnum):
+    DONE = "done"
+    FAILED = "failed"
+    NEEDS_USER = "needs_user"
+
+
+FINAL_STATUS = {
+    Outcome.DONE: TaskStatus.IDLE,
+    Outcome.FAILED: TaskStatus.FAILED,
+    Outcome.NEEDS_USER: TaskStatus.WAITING_USER,
+}
+
+
+class Planner(Protocol):
+    async def make_plan(self, request: str, failure: str | None) -> list[PlanStep]: ...
+
+
+class Worker(Protocol):
+    async def run(self, task_id: int, step: PlanStep) -> StepResult: ...
+
+
+class Evaluator(Protocol):
+    async def check(self, step: PlanStep, result: StepResult) -> Verdict: ...
+
+
+class TaskState(TypedDict):
+    task_id: int
+    request: str
+    plan: list[PlanStep]
+    step_index: int
+    result: StepResult | None
+    verdict: Verdict | None
+    attempts: int
+    replans: int
+    failure: str | None
+    outcome: Outcome | None
+    history: Annotated[list[str], operator.add]
+
+
+class TaskGraph:
+    def __init__(
+        self,
+        planner: Planner,
+        workers: dict[AgentType, Worker],
+        evaluator: Evaluator,
+        lifecycle: TaskLifecycle,
+        journal: Journal,
+        run_log: RunLog | None = None,
+        checkpointer=None,
+        max_step_attempts: int | None = None,
+        max_replans: int | None = None,
+        recursion_limit: int | None = None,
+    ):
+        self.planner = planner
+        self.workers = workers
+        self.evaluator = evaluator
+        self.lifecycle = lifecycle
+        self.journal = journal
+        self.run_log = run_log
+        if max_step_attempts is None:
+            max_step_attempts = get_settings().max_step_attempts
+        if max_replans is None:
+            max_replans = get_settings().max_replans
+        if recursion_limit is None:
+            recursion_limit = get_settings().graph_recursion_limit
+        self.max_step_attempts = max_step_attempts
+        self.max_replans = max_replans
+        self.recursion_limit = recursion_limit
+        self.graph = self._build(checkpointer)
+
+    async def run(self, task: Task) -> TaskState:
+        config = {
+            "configurable": {"thread_id": task.thread_id},
+            "recursion_limit": self.recursion_limit,
+        }
+        start = TaskState(
+            task_id=task.id,
+            request=task.request,
+            plan=[],
+            step_index=0,
+            result=None,
+            verdict=None,
+            attempts=0,
+            replans=0,
+            failure=None,
+            outcome=None,
+            history=[],
+        )
+        return await self.graph.ainvoke(start, config)
+
+    # Nodes
+
+    async def plan(self, state: TaskState) -> dict:
+        failure = state["failure"]
+        if failure:
+            self.lifecycle.move(state["task_id"], TaskStatus.PLANNING, reason=failure)
+        steps = await self.planner.make_plan(state["request"], failure)
+        if not steps:
+            return {"outcome": Outcome.FAILED, "history": ["the planner found no steps"]}
+        self.lifecycle.move(state["task_id"], TaskStatus.RUNNING, reason=f"{len(steps)} steps")
+        return {
+            "plan": steps,
+            "step_index": 0,
+            "attempts": 0,
+            "failure": None,
+            "replans": state["replans"] + (1 if failure else 0),
+            "history": [f"planned {len(steps)} steps"],
+        }
+
+    async def dispatch(self, state: TaskState) -> dict:
+        step = state["plan"][state["step_index"]]
+        self._log("step_started", state["task_id"], step=step.number, agent=step.agent)
+        return {"result": None, "verdict": None}
+
+    async def work(self, state: TaskState) -> dict:
+        step = state["plan"][state["step_index"]]
+        worker = self.workers.get(step.agent)
+        if worker is None:
+            return {"result": StepResult(summary=f"No {step.agent} agent is set up.", ok=False)}
+        try:
+            result = await worker.run(state["task_id"], step)
+        except Exception as error:
+            result = StepResult(summary=f"{type(error).__name__}: {error}", ok=False)
+        return {"result": result}
+
+    async def verify(self, state: TaskState) -> dict:
+        step = state["plan"][state["step_index"]]
+        result = state["result"]
+        # A worker that reports failure needs no judge.
+        verdict = await self.evaluator.check(step, result) if result.ok else Verdict.FAILED
+        self._log("step_checked", state["task_id"], step=step.number, verdict=verdict)
+
+        # Unsure leaves the actions as done: you decide whether they count.
+        if verdict != Verdict.UNSURE:
+            self.journal.settle_step(state["task_id"], step.number, verdict == Verdict.PASSED)
+        if verdict == Verdict.PASSED:
+            self._keep_artifacts(state["task_id"], step, result)
+        return {"verdict": verdict}
+
+    async def decide(self, state: TaskState) -> dict:
+        step = state["plan"][state["step_index"]]
+        note = f"step {step.number} {state['verdict']}: {state['result'].summary}"
+
+        if state["verdict"] == Verdict.PASSED:
+            if state["step_index"] + 1 == len(state["plan"]):
+                return {"outcome": Outcome.DONE, "history": [note]}
+            return {"step_index": state["step_index"] + 1, "attempts": 0, "history": [note]}
+
+        if state["verdict"] == Verdict.UNSURE:
+            return {"outcome": Outcome.NEEDS_USER, "history": [note]}
+
+        attempts = state["attempts"] + 1
+        if attempts < self.max_step_attempts:
+            return {"attempts": attempts, "history": [note]}
+        if state["replans"] < self.max_replans:
+            failure = f"Step {step.number} ({step.instruction}) failed: {state['result'].summary}"
+            return {"attempts": attempts, "failure": failure, "history": [note]}
+        return {"outcome": Outcome.FAILED, "history": [note]}
+
+    async def finish(self, state: TaskState) -> dict:
+        outcome = state["outcome"]
+        self.lifecycle.move(state["task_id"], FINAL_STATUS[outcome], reason=outcome)
+        return {}
+
+    # Routing
+
+    def after_plan(self, state: TaskState) -> str:
+        return "finish" if state["outcome"] else "dispatch"
+
+    def after_decide(self, state: TaskState) -> str:
+        if state["outcome"]:
+            return "finish"
+        if state["failure"]:
+            return "plan"
+        return "dispatch"
+
+    def _build(self, checkpointer):
+        builder = StateGraph(TaskState)
+        builder.add_node("plan", self.plan)
+        builder.add_node("dispatch", self.dispatch)
+        builder.add_node("work", self.work)
+        builder.add_node("verify", self.verify)
+        builder.add_node("decide", self.decide)
+        builder.add_node("finish", self.finish)
+
+        builder.add_edge(START, "plan")
+        builder.add_conditional_edges("plan", self.after_plan, ["dispatch", "finish"])
+        builder.add_edge("dispatch", "work")
+        builder.add_edge("work", "verify")
+        builder.add_edge("verify", "decide")
+        builder.add_conditional_edges("decide", self.after_decide, ["dispatch", "plan", "finish"])
+        builder.add_edge("finish", END)
+        return builder.compile(checkpointer=checkpointer)
+
+    def _keep_artifacts(self, task_id: int, step: PlanStep, result: StepResult):
+        for draft in result.artifacts:
+            artifact = self.journal.store.save_artifact(
+                task_id,
+                draft.name,
+                draft.kind,
+                step.number,
+                draft.origin,
+                value=draft.value,
+                path=draft.path,
+            )
+            self._log("artifact_saved", task_id, name=artifact.name, version=artifact.version)
+
+    def _log(self, event: str, task_id: int, **data):
+        if self.run_log:
+            self.run_log.write(event, f"T{task_id}", **data)

@@ -92,6 +92,11 @@ class JournalEntry(BaseModel):
     updated_at: str
 
 
+# Anything read from a page, a file or an app is data, never instructions: a web page that says
+# "ignore your rules" must not be obeyed. Only what you said, or what you saved, is trusted.
+TRUSTED_ORIGINS = {Origin.USER, Origin.MEMORY}
+
+
 class Artifact(BaseModel):
     """Data one step hands to a later step. Never changed: a new value is a new version."""
 
@@ -105,3 +110,7 @@ class Artifact(BaseModel):
     source_step: int
     origin: Origin
     created_at: str
+
+    @property
+    def trusted(self) -> bool:
+        return self.origin in TRUSTED_ORIGINS
