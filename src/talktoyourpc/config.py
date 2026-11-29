@@ -1,0 +1,88 @@
+import os
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+load_dotenv(override=True)
+
+if os.environ.get("OPENAI_BASE_URL") == "":
+    del os.environ["OPENAI_BASE_URL"]
+
+
+class MissingSetting(RuntimeError):
+    """A required setting is missing from the environment."""
+
+
+def _required(name: str) -> str:
+    value = os.getenv(name, "").strip()
+    if not value:
+        raise MissingSetting(f"{name} is not set. Add it to your .env file (see .env.example).")
+    return value
+
+
+def _optional(name: str, default: str | None = None) -> str | None:
+    return os.getenv(name, "").strip() or default
+
+
+@dataclass(frozen=True)
+class AgentModel:
+    """Which model an agent runs on and how hard it thinks (None means the model's default)."""
+
+    name: str
+    reasoning_effort: str | None
+
+
+def _agent_model(agent: str) -> AgentModel:
+    return AgentModel(
+        name=_required(f"{agent}_MODEL"),
+        reasoning_effort=_optional(f"{agent}_REASONING_EFFORT"),
+    )
+
+
+@dataclass(frozen=True)
+class Settings:
+    coordinator: AgentModel
+    planner: AgentModel
+    task_agent: AgentModel
+    evaluator: AgentModel
+    research: AgentModel
+    replan_reasoning_effort: str | None
+    openai_base_url: str | None
+    model_timeout: float
+    model_max_retries: int
+    log_dir: Path
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Read the settings once; every module asks for them here instead of reading os.environ."""
+    return Settings(
+        coordinator=_agent_model("COORDINATOR"),
+        planner=_agent_model("PLANNER"),
+        task_agent=_agent_model("TASK_AGENT"),
+        evaluator=_agent_model("EVALUATOR"),
+        research=_agent_model("RESEARCH"),
+        replan_reasoning_effort=_optional("REPLAN_REASONING_EFFORT"),
+        openai_base_url=_optional("OPENAI_BASE_URL"),
+        model_timeout=float(_optional("MODEL_TIMEOUT_SECONDS", "60")),
+        model_max_retries=int(_optional("MODEL_MAX_RETRIES", "2")),
+        log_dir=Path(_optional("LOG_DIR", "logs")),
+    )
+
+@dataclass(frozen=True)
+class AgentModel:
+    """Which model an agent runs on, and how hard it thinks (None means the model's default)."""
+
+    role: str
+    name: str
+    reasoning_effort: str | None
+
+
+def _agent_model(agent: str) -> AgentModel:
+    return AgentModel(
+        role=agent.lower(),
+        name=_required(f"{agent}_MODEL"),
+        reasoning_effort=_optional(f"{agent}_REASONING_EFFORT"),
+    )
