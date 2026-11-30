@@ -127,14 +127,15 @@ def ui_tree(window: int, max_depth: int = 8) -> str:
 
 
 @mcp.tool()
-def click(window: int, ref: str) -> str:
-    """Click a control from the latest ui_tree, such as a button or a menu item."""
+def click(window: int, ref: str, label: str) -> str:
+    """Click a control from the latest ui_tree. label is its name as the tree shows it,
+    such as "Save" or "File", so you can see what is being clicked."""
     element = _element(window, ref)
     try:
         element.invoke()
     except Exception:
         element.click_input()
-    return f"Clicked {ref}"
+    return f"Clicked {label} ({ref})"
 
 
 @mcp.tool()

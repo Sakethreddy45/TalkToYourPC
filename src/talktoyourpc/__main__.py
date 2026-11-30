@@ -1,14 +1,15 @@
-"""Entry point, run with: uv run -m talktoyourpc
-For now it only confirms the project is wired up. Later steps replace this with the real loop.
-"""
+"""Start TalkToYourPC: uv run talktoyourpc (or uv run -m talktoyourpc)."""
 
-import sys
+import asyncio
 
-from talktoyourpc import __version__
+from talktoyourpc.console import run_console
 
 
 def main():
-    print(f"TalkToYourPC {__version__} on Python {sys.version.split()[0]}")
+    try:
+        asyncio.run(run_console())
+    except KeyboardInterrupt:
+        pass
 
 
 if __name__ == "__main__":

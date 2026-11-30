@@ -18,6 +18,10 @@ class Policy(BaseModel):
     blocked: set[str] = set()
     commit_word_tools: set[str] = set()
     commit_words: list[str] = []
+    described_by: dict[str, str] = {}
+    confirm_twice: set[Risk] = set()
+    ask_before: set[str] = set()
+    ask_if_exists: dict[str, str] = {}
     tools: dict[str, Risk] = {}
 
     @classmethod
@@ -37,3 +41,11 @@ class Policy(BaseModel):
 
     def is_blocked(self, tool: str) -> bool:
         return tool in self.blocked
+
+    def needs_you(self, tool: str, args: dict[str, Any], risk: Risk) -> bool:
+        """Whether this action waits for your yes. Changing or moving a file you already have
+        does; creating a new one does not."""
+        if risk in self.needs_approval or tool in self.ask_before:
+            return True
+        field = self.ask_if_exists.get(tool)
+        return bool(field and args.get(field) and Path(str(args[field])).expanduser().exists())

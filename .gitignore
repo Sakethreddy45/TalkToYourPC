@@ -9,3 +9,5 @@ __pycache__/
 data/
 logs/
 tests/
+# Page snapshots Playwright MCP saves
+.playwright-mcp/

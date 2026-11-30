@@ -40,6 +40,9 @@ class StepResult(BaseModel):
     ok: bool = True
     declined: bool = False
     artifacts: list[ArtifactDraft] = []
+    # What the page or window showed when the step ended, captured by code, not by the agent,
+    # so the evaluator judges what is really there rather than what the agent says.
+    evidence: str = ""
 
 
 class Verdict(StrEnum):
@@ -72,7 +75,7 @@ class Worker(Protocol):
 
 
 class Evaluator(Protocol):
-    async def check(self, step: PlanStep, result: StepResult) -> Verdict: ...
+    async def check(self, task_id: int, step: PlanStep, result: StepResult) -> Verdict: ...
 
 
 class TaskState(TypedDict):
@@ -229,7 +232,7 @@ class TaskGraph:
             tools = ", ".join(entry.tool for entry in unknown if entry.risk in NEEDS_YOU)
             history.append(f"step {step.number}: not sure whether {tools} went through")
         elif result.ok or unknown:
-            verdict = await self.evaluator.check(step, result)
+            verdict = await self.evaluator.check(task_id, step, result)
         else:
             # The worker failed and nothing it touched is in doubt: no judge needed.
             verdict = Verdict.FAILED

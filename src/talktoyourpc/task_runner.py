@@ -42,6 +42,14 @@ class TaskRunner:
         self._launch(task, instruction)
         return f"{task.thread_id} is planning the follow-up."
 
+    def recover(self) -> list[Task]:
+        """At startup: mark unfinished tasks interrupted and carry each on in the background."""
+        self.lifecycle.interrupt_unfinished()
+        interrupted = [t for t in self.store.live_tasks() if t.status == TaskStatus.INTERRUPTED]
+        for task in interrupted:
+            self.running[task.id] = asyncio.create_task(self._resume(task))
+        return interrupted
+
     async def cancel(self, task_id: int) -> str:
         task = self._live_task(task_id)
         run = self.running.pop(task_id, None)
@@ -51,6 +59,15 @@ class TaskRunner:
                 await run
         self.lifecycle.move(task_id, TaskStatus.CLOSED, reason="cancelled")
         return f"{task.thread_id} is cancelled."
+
+    async def stop_all(self):
+        """The app is closing: stop every run but leave the tasks open. Next start, recover()
+        marks them interrupted and carries them on from their checkpoints."""
+        runs = list(self.running.values())
+        for run in runs:
+            run.cancel()
+        await asyncio.gather(*runs, return_exceptions=True)
+        self.running.clear()
 
     async def wait_all(self):
         """Wait for every running task to finish. Used by tests and on shutdown."""
@@ -67,8 +84,14 @@ class TaskRunner:
         self.running[task.id] = asyncio.create_task(self._run(task, request))
 
     async def _run(self, task: Task, request: str):
+        await self._guarded(task, self.task_graph.run(task, request))
+
+    async def _resume(self, task: Task):
+        await self._guarded(task, self.task_graph.resume(task))
+
+    async def _guarded(self, task: Task, work):
         try:
-            await self.task_graph.run(task, request)
+            await work
         except Exception as error:
             # A bug in a task must not take the whole app down: the task fails, the rest go on.
             if self.run_log:

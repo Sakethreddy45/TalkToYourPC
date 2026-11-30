@@ -1,4 +1,22 @@
+
 needs_approval: [commit, destructive]
+
+# Risks asked twice: first yes or no, then the details are read back and you say "confirm".
+confirm_twice: [commit, destructive]
+
+# Tools that change a file you already have: they ask once first.
+ask_before:
+  - edit_file
+  - move_file
+  - word_append
+  - word_replace
+  - excel_write
+  - excel_append_row
+
+# Tools that ask once only when the file they write already exists. Creating a new file
+# does not ask; overwriting one does.
+ask_if_exists:
+  write_file: path
 
 # A tool not listed below is treated as this.
 default_risk: change
@@ -7,6 +25,15 @@ default_risk: change
 blocked:
   - browser_evaluate
   - browser_run_code
+  - browser_run_code_unsafe
+
+# Tools that must say in words what they act on. Element references such as e45 hide what is
+# being clicked; the words are what the commit words below are checked against.
+described_by:
+  browser_click: element
+  browser_type: element
+  browser_select_option: element
+  click: label
 
 # A click or keypress whose arguments mention one of these becomes a commit, whatever the
 # tool's own risk is. "Click the Place order button" is not a normal click. Typing is left out
@@ -29,6 +56,7 @@ commit_words:
 tools:
   # Browser (Playwright MCP, Step 14)
   browser_snapshot: read
+  browser_find: read
   browser_take_screenshot: read
   browser_wait_for: read
   browser_console_messages: read

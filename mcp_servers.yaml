@@ -1,3 +1,5 @@
+
+
 servers:
   system:
     command: "{python}"
@@ -25,6 +27,7 @@ servers:
       - "${PLAYWRIGHT_PROFILE_DIR:-data/browser-profile}"
     include:
       - browser_snapshot
+      - browser_find
       - browser_navigate
       - browser_navigate_back
       - browser_click

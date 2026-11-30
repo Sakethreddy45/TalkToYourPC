@@ -7,8 +7,6 @@ from dotenv import load_dotenv
 
 load_dotenv(override=True)
 
-# The OpenAI client treats an empty OPENAI_BASE_URL as a real address and every call fails,
-# so an empty value means "not set".
 if os.environ.get("OPENAI_BASE_URL") == "":
     del os.environ["OPENAI_BASE_URL"]
 
@@ -78,6 +76,11 @@ class Settings:
     approval_timeout: float
     mcp_servers_file: Path
     allowed_folders: list[Path]
+    agent_max_tool_calls: int
+    agent_keep_observations: int
+    agent_observation_chars: int
+    evidence_chars: int
+    research_recursion_limit: int
 
 
 @lru_cache
@@ -107,4 +110,9 @@ def get_settings() -> Settings:
         approval_timeout=float(_optional("APPROVAL_TIMEOUT_SECONDS", "300")),
         mcp_servers_file=Path(_optional("MCP_SERVERS_FILE", "mcp_servers.yaml")),
         allowed_folders=_folders(_optional("ALLOWED_FOLDERS", DEFAULT_FOLDERS)),
+        agent_max_tool_calls=int(_optional("AGENT_MAX_TOOL_CALLS", "25")),
+        agent_keep_observations=int(_optional("AGENT_KEEP_OBSERVATIONS", "2")),
+        agent_observation_chars=int(_optional("AGENT_OBSERVATION_CHARS", "1500")),
+        evidence_chars=int(_optional("EVIDENCE_CHARS", "12000")),
+        research_recursion_limit=int(_optional("RESEARCH_RECURSION_LIMIT", "10")),
     )

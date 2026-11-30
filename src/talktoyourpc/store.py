@@ -157,6 +157,9 @@ class Store:
     def set_target_owner(self, target_id: int, task_id: int | None):
         self._write("UPDATE targets SET owner_task = ? WHERE id = ?", (task_id, target_id))
 
+    def set_target_title(self, target_id: int, title: str):
+        self._write("UPDATE targets SET title = ? WHERE id = ?", (title, target_id))
+
     def targets_owned_by(self, task_id: int) -> list[Target]:
         rows = self._all("SELECT * FROM targets WHERE owner_task = ? ORDER BY id", (task_id,))
         return [Target(**row) for row in rows]
