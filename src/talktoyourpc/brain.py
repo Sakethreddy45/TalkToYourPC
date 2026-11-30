@@ -9,6 +9,7 @@ from talktoyourpc.config import get_settings
 from talktoyourpc.coordinator import Coordinator
 from talktoyourpc.desktop_agent import DesktopAgent
 from talktoyourpc.evaluator import Evaluator
+from talktoyourpc.facts import FactBook
 from talktoyourpc.gate import Gate
 from talktoyourpc.journal import Journal
 from talktoyourpc.lifecycle import TaskLifecycle
@@ -16,6 +17,7 @@ from talktoyourpc.mcp_catalog import ServerCatalog
 from talktoyourpc.mcp_launcher import McpLauncher
 from talktoyourpc.planner import Planner
 from talktoyourpc.policy import Policy
+from talktoyourpc.procedures import ProcedureBook
 from talktoyourpc.research import Research
 from talktoyourpc.resources import ResourceManager
 from talktoyourpc.runlog import RunLog
@@ -42,6 +44,8 @@ async def open_brain(session: str | None = None):
     approvals = Approvals(lifecycle)
     gate = Gate(Policy.load(), journal, approvals)
     resources = ResourceManager(store, run_log)
+    facts = FactBook()
+    procedures = ProcedureBook()
     try:
         async with (
             McpLauncher(ServerCatalog.load(), run_log) as launcher,
@@ -53,7 +57,7 @@ async def open_brain(session: str | None = None):
                 AgentType.DESKTOP: DesktopAgent(*hands),
             }
             task_graph = TaskGraph(
-                Planner(run_log),
+                Planner(run_log, store=store, procedures=procedures),
                 workers,
                 Evaluator(store, run_log),
                 lifecycle,
@@ -61,12 +65,14 @@ async def open_brain(session: str | None = None):
                 run_log,
                 checkpointer=checkpoints,
             )
-            runner = TaskRunner(task_graph, lifecycle, session, run_log)
+            runner = TaskRunner(task_graph, lifecycle, session, run_log, procedures)
             coordinator = Coordinator(
                 runner,
                 approvals,
                 system_tools=await launcher.tools_for("coordinator"),
                 research=Research(launcher, run_log),
+                facts=facts,
+                procedures=procedures,
                 run_log=run_log,
             )
             runner.recover()

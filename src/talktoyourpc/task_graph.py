@@ -91,6 +91,8 @@ class TaskState(TypedDict):
     new_instructions: bool
     outcome: Outcome | None
     history: Annotated[list[str], operator.add]
+    # Every step that passed, across replans and follow-ups: what a saved procedure is made of.
+    passed_steps: Annotated[list[PlanStep], operator.add]
 
 
 class TaskGraph:
@@ -144,8 +146,14 @@ class TaskGraph:
             new_instructions=False,
             outcome=None,
             history=[],
+            passed_steps=[],
         )
         return await self.graph.ainvoke(start, self._config(task))
+
+    async def passed_steps(self, task: Task) -> list[PlanStep]:
+        """The steps that passed, in order, from the task's saved state."""
+        saved = await self.graph.aget_state(self._config(task))
+        return list(saved.values.get("passed_steps", []))
 
     async def resume(self, task: Task) -> TaskState:
         """Carry on with a task the app was running when it stopped."""
@@ -254,9 +262,10 @@ class TaskGraph:
             return {"outcome": Outcome.NEEDS_USER, "history": [note]}
 
         if state["verdict"] == Verdict.PASSED:
+            passed = {"history": [note], "passed_steps": [step]}
             if state["step_index"] + 1 == len(state["plan"]):
-                return {"outcome": Outcome.DONE, "history": [note]}
-            return {"step_index": state["step_index"] + 1, "attempts": 0, "history": [note]}
+                return {"outcome": Outcome.DONE, **passed}
+            return {"step_index": state["step_index"] + 1, "attempts": 0, **passed}
 
         if state["verdict"] == Verdict.UNSURE:
             return {"outcome": Outcome.NEEDS_USER, "history": [note]}

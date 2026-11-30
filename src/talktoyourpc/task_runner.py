@@ -2,10 +2,13 @@ import asyncio
 import contextlib
 
 from talktoyourpc.lifecycle import TaskLifecycle
+from talktoyourpc.procedures import ProcedureBook
 from talktoyourpc.records import Task, TaskStatus
 from talktoyourpc.runlog import RunLog
-from talktoyourpc.task_graph import TaskGraph
+from talktoyourpc.task_graph import Outcome, TaskGraph
 
+# A task in one of these is working through its plan: a follow-up waits in its inbox and is read
+# at the next step boundary. A task in any other live status starts a new run with it instead.
 WORKING = {TaskStatus.PLANNING, TaskStatus.RUNNING, TaskStatus.WAITING_RESOURCE}
 
 
@@ -20,17 +23,21 @@ class TaskRunner:
         lifecycle: TaskLifecycle,
         session: str,
         run_log: RunLog | None = None,
+        procedures: ProcedureBook | None = None,
     ):
         self.task_graph = task_graph
         self.lifecycle = lifecycle
         self.store = lifecycle.store
         self.session = session
         self.run_log = run_log
+        self.procedures = procedures
         self.running: dict[int, asyncio.Task] = {}
 
-    def start(self, request: str) -> Task:
-        task = self.store.create_task(self.session, request)
-        self._launch(task, request)
+    def start(self, request: str, procedure_id: str | None = None) -> Task:
+        if procedure_id and not (self.procedures and self.procedures.get(procedure_id)):
+            procedure_id = None
+        task = self.store.create_task(self.session, request, procedure_id)
+        self.running[task.id] = asyncio.create_task(self._first_run(task, request))
         return task
 
     def follow_up(self, task_id: int, instruction: str) -> str:
@@ -86,12 +93,20 @@ class TaskRunner:
     async def _run(self, task: Task, request: str):
         await self._guarded(task, self.task_graph.run(task, request))
 
+    async def _first_run(self, task: Task, request: str):
+        """The run a procedure was picked for: its outcome is the procedure's track record."""
+        final = await self._guarded(task, self.task_graph.run(task, request))
+        if task.procedure_id and self.procedures and final:
+            outcome = final.get("outcome")
+            if outcome in (Outcome.DONE, Outcome.FAILED):
+                self.procedures.record(task.procedure_id, worked=outcome == Outcome.DONE)
+
     async def _resume(self, task: Task):
         await self._guarded(task, self.task_graph.resume(task))
 
     async def _guarded(self, task: Task, work):
         try:
-            await work
+            return await work
         except Exception as error:
             # A bug in a task must not take the whole app down: the task fails, the rest go on.
             if self.run_log:

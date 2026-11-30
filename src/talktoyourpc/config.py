@@ -7,6 +7,7 @@ from dotenv import load_dotenv
 
 load_dotenv(override=True)
 
+
 if os.environ.get("OPENAI_BASE_URL") == "":
     del os.environ["OPENAI_BASE_URL"]
 
@@ -81,6 +82,13 @@ class Settings:
     agent_observation_chars: int
     evidence_chars: int
     research_recursion_limit: int
+    facts_file: Path
+    facts_in_context: int
+    procedures_dir: Path
+    procedure_max_failures: int
+    context_soft_tokens: int
+    context_hard_tokens: int
+    compaction_keep_turns: int
 
 
 @lru_cache
@@ -115,4 +123,11 @@ def get_settings() -> Settings:
         agent_observation_chars=int(_optional("AGENT_OBSERVATION_CHARS", "1500")),
         evidence_chars=int(_optional("EVIDENCE_CHARS", "12000")),
         research_recursion_limit=int(_optional("RESEARCH_RECURSION_LIMIT", "10")),
+        facts_file=Path(_optional("FACTS_FILE", "data/facts.json")),
+        facts_in_context=int(_optional("FACTS_IN_CONTEXT", "40")),
+        procedures_dir=Path(_optional("PROCEDURES_DIR", "data/procedures")),
+        procedure_max_failures=int(_optional("PROCEDURE_MAX_FAILURES", "2")),
+        context_soft_tokens=int(_optional("CONTEXT_SOFT_TOKENS", "60000")),
+        context_hard_tokens=int(_optional("CONTEXT_HARD_TOKENS", "150000")),
+        compaction_keep_turns=int(_optional("COMPACTION_KEEP_TURNS", "6")),
     )
